@@ -20,6 +20,7 @@ An older sdk.lock that pins an archive (url and sha256) still works: the archive
 taken with --from ZIP) and checked against the sha256. --update moves such a lock to a commit.
 
 This file is the SDK's (template/tools/fetch_sdk.py); copy it again when it changes.
+This copy differs in one way: when an address fails while the files download, it tries the next.
 """
 from __future__ import annotations
 
@@ -160,17 +161,22 @@ def fetch_git(lock: dict, local: Path | None) -> int:
             git("-C", work, "remote", "add", "origin", url)
             # Only that commit, and only the files sdk/ checks out (a blob-less fetch).
             got = git("-C", work, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", commit)
-            if got.returncode == 0:
-                break
-            say(f"{url}: {last_line(got)}")
+            if got.returncode != 0:
+                say(f"{url}: {last_line(got)}")
+                continue
+            # Only sdk/, as the repository has it (no line-ending changes from the user's settings).
+            # This downloads the files, so it can fail on the network too: then the next address.
+            done = git("-C", work, "-c", "core.autocrlf=false", "-c", "core.eol=lf",
+                       "checkout", "-q", commit, "--", "sdk")
+            if done.returncode != 0:
+                say(f"{url}: {last_line(done)}")
+                continue
+            if not (work / "sdk" / "cmake").is_dir():
+                say(f"the commit {commit} has no SDK (sdk/cmake/)")
+                return 1
+            break
         else:
-            say(f"no address had the commit {commit}")
-            return 1
-        # Only sdk/, as the repository has it (no line-ending changes from the user's settings).
-        done = git("-C", work, "-c", "core.autocrlf=false", "-c", "core.eol=lf",
-                   "checkout", "-q", commit, "--", "sdk")
-        if done.returncode != 0 or not (work / "sdk" / "cmake").is_dir():
-            say(f"the commit {commit} has no SDK (sdk/cmake/)")
+            say(f"no address gave the SDK of the commit {commit}")
             return 1
         remove(dest / top)
         (work / "sdk").rename(dest / top)
