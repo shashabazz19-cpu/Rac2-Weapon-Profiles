@@ -1,0 +1,38 @@
+# Rac2 Weapon Profiles, a mod for OpenRAC. See README.md.
+cmake_minimum_required(VERSION 3.20)
+project(rac2_weapon_profiles LANGUAGES C CXX)
+
+if(NOT OpenRACMod_DIR)
+  if(DEFINED OPENRAC_SDK)
+    set(OpenRACMod_DIR "${OPENRAC_SDK}/cmake")
+  else()
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/sdk.lock" lock)
+    string(JSON sdk_version GET "${lock}" version)
+    set(OpenRACMod_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.sdk/openrac-mod-sdk-${sdk_version}/cmake")
+    if(NOT EXISTS "${OpenRACMod_DIR}/OpenRACModConfig.cmake")
+      message(FATAL_ERROR "No OpenRAC mod SDK ${sdk_version}: run python3 tools/fetch_sdk.py first")
+    endif()
+  endif()
+endif()
+find_package(OpenRACMod 1.29 REQUIRED)
+
+openrac_add_mod(rac2_weapon_profiles MANIFEST openrac-mod.json SOURCES src/mod.cpp src/profile.cpp)
+if(WIN32)
+  target_link_libraries(rac2_weapon_profiles PRIVATE shell32 ole32)
+endif()
+
+enable_testing()
+add_executable(profile_test tests/profile_test.cpp src/profile.cpp)
+target_include_directories(profile_test PRIVATE src)
+target_compile_features(profile_test PRIVATE cxx_std_17)
+add_test(NAME profile COMMAND profile_test)
+
+# The mod's own code against a small game of the test's making.
+add_executable(mod_test tests/mod_test.cpp src/profile.cpp)
+target_include_directories(mod_test PRIVATE src)
+target_link_libraries(mod_test PRIVATE OpenRAC::mod)
+target_compile_features(mod_test PRIVATE cxx_std_17)
+if(WIN32)
+  target_link_libraries(mod_test PRIVATE shell32 ole32)
+endif()
+add_test(NAME mod COMMAND mod_test)

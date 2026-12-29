@@ -1,0 +1,83 @@
+{
+  "format": 2,
+  "id": "rac2-weapon-profiles",
+  "name": "Rac2 Weapon Profiles",
+  "version": "0.1.0",
+  "author": "shashabazz19-cpu",
+  "description": "Choose a weapon balance for Going Commando from a list. Original is the game's own. Make, edit, rename and delete up to ten profiles of your own in the pause menu (Options, Weapon Profiles): damage, fire rate, shot speed, max ammo, prices, upgrade XP and, for some weapons, shot distance. Profiles are text files, with a copy on your desktop.",
+  "license": "MIT",
+  "homepage": "https://github.com/shashabazz19-cpu/Rac2-Weapon-Profiles",
+  "api": "1.29",
+  "multiplayer": "solo",
+  "games": {
+    "rac2": [
+      "ntsc",
+      "pal"
+    ]
+  },
+  "hooks": [
+    "rac2.level.load"
+  ],
+  "settings": [
+    {
+      "key": "profile",
+      "name": "Weapon profile",
+      "type": "choice",
+      "default": "original",
+      "choices": [
+        {
+          "value": "original",
+          "name": "Original"
+        },
+        {
+          "value": "slot_1",
+          "name": "Profile 1"
+        },
+        {
+          "value": "slot_2",
+          "name": "Profile 2"
+        },
+        {
+          "value": "slot_3",
+          "name": "Profile 3"
+        },
+        {
+          "value": "slot_4",
+          "name": "Profile 4"
+        },
+        {
+          "value": "slot_5",
+          "name": "Profile 5"
+        },
+        {
+          "value": "slot_6",
+          "name": "Profile 6"
+        },
+        {
+          "value": "slot_7",
+          "name": "Profile 7"
+        },
+        {
+          "value": "slot_8",
+          "name": "Profile 8"
+        },
+        {
+          "value": "slot_9",
+          "name": "Profile 9"
+        },
+        {
+          "value": "slot_10",
+          "name": "Profile 10"
+        }
+      ],
+      "description": "The balance to play with. Profile 1 to 10 are the ones you made in the pause menu, by their file's number; one that does not exist plays as Original. Can be changed while the game runs."
+    },
+    {
+      "key": "desktop_copy",
+      "name": "Keep a copy on the desktop",
+      "type": "bool",
+      "default": true,
+      "description": "Copies each profile to the folder \"Rac2 Weapon Profiles\" on your desktop. When the mod has no profiles, it brings them back from there. Counts from the game's next start."
+    }
+  ]
+}
