@@ -78,7 +78,10 @@ bool is_slot_file(const fs::path& path) {
 }  // namespace
 
 std::string label(int item, Stat stat) {
-    return item == 53 && stat == Stat::BlastRadius ? "Hit size %" : info(stat).label;
+    if (item == 53 && stat == Stat::BlastRadius) return "Hit size %";
+    if (item == kWrench && stat == Stat::BlastRadius) return "Reach %";
+    if (item == kWrench && stat == Stat::BlastDamage) return "Hyper-strike damage";
+    return info(stat).label;
 }
 
 std::optional<PercentLimits> radius_limits(int item, int version) {
@@ -96,6 +99,7 @@ std::optional<PercentLimits> radius_limits(int item, int version) {
         case 29:  // the upgraded Lava Gun no longer splashes
             return version == 1 ? std::optional(PercentLimits{25, 300}) : std::nullopt;
         case 53:  // Walloper
+        case kWrench:
             return PercentLimits{50, 300};
         default:
             return std::nullopt;
@@ -104,7 +108,7 @@ std::optional<PercentLimits> radius_limits(int item, int version) {
 
 bool has_blast_damage(int item) {
     switch (item) {
-        case 23: case 24: case 27: case 28: case 29: case 37: case 42: case 44:
+        case kWrench: case 23: case 24: case 27: case 28: case 29: case 37: case 42: case 44:
             return true;
         default:
             return false;
@@ -130,10 +134,11 @@ double clamp_value(int item, Stat stat, double value, double original) {
     const auto within = [&](double least, double most) {
         return std::clamp(value, std::min(least, original), std::max(most, original));
     };
-    if (info(stat).width != Width::F32) value = std::round(value);
+    if (info(stat).width != Width::F32 && info(stat).width != Width::Own) value = std::round(value);
     switch (stat) {
         case Stat::Damage:
         case Stat::BlastDamage:
+        case Stat::StrikeDamage:
             return within(0, 1000000);
         case Stat::FireRate:  // the game divides by it
             return within(0.1, 60);
@@ -144,7 +149,9 @@ double clamp_value(int item, Stat stat, double value, double original) {
             return within(limits.least, limits.most);
         }
         case Stat::BlastRadius:
-            return within(item == 53 ? 50 : 25, 300);
+            return within(item == 53 || item == kWrench ? 50 : 25, 300);
+        case Stat::StrikeSize:  // in the game's units; the Box Breaker reaches 15
+            return within(0, 20);
         case Stat::StartAmmo:
             return within(0, 999);
         case Stat::MaxAmmo:  // the counters have three digits
@@ -160,14 +167,14 @@ double clamp_value(int item, Stat stat, double value, double original) {
 }
 
 double step_value(int item, Stat stat, double value, double original, int direction) {
-    double step = 5.0;
-    if (info(stat).width != Width::Percent && !(stat == Stat::StartAmmo && original <= 0)) {
+    double step = stat == Stat::StrikeSize ? 0.5 : 5.0;
+    if (stat != Stat::StrikeSize && info(stat).width != Width::Percent && !(stat == Stat::StartAmmo && original <= 0)) {
         // The nearest 1, 2 or 5 times a power of ten to a twentieth of the original.
         const double raw = std::max(original * 0.05, 1e-6);
         const double power = std::pow(10.0, std::floor(std::log10(raw)));
         const double lead = raw / power;
         step = power * (lead < 1.5 ? 1 : lead < 3.5 ? 2 : lead < 7.5 ? 5 : 10);
-        step = std::max(step, info(stat).width == Width::F32 ? 0.1 : 1.0);
+        step = std::max(step, info(stat).width == Width::F32 || info(stat).width == Width::Own ? 0.1 : 1.0);
     }
     // To the next whole step, without the crumbs of adding tenths.
     const double steps = value / step;

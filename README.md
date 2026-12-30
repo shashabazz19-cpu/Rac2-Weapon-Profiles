@@ -23,7 +23,8 @@ are on.
 Each version of each weapon has its own numbers. The menu only lists the ones a weapon has, in two
 groups that its *Stats* row switches between:
 
-- **Combat:** damage, blast damage, blast radius, shots a second, shot speed and shot distance.
+- **Combat:** damage, blast damage, blast radius, shots a second, shot speed and shot distance, and
+  the wrench's reach and hyper-strike blast.
 - **Ammo and prices:** max ammo, starting ammo, weapon price, ammo price and the XP it needs to
   upgrade.
 
@@ -38,6 +39,15 @@ What to know about some of them:
   take the damage, but not the effect of a weapon mod such as acid or shock. A Pulse Rifle shot that
   hits something right in front of the barrel keeps the game's radius.
 - **Hit size** is the Walloper's reach, from 50% to 300%.
+- **The OmniWrench** has its own numbers for each of its upgrades:
+  - *Damage* counts for swings and throws, *Hyper-strike damage* for the hyper-strike.
+  - *Reach* goes from 50% to 300%, for swings, the hyper-strike and throws (how close a thrown wrench
+    has to pass, not how far it flies). The wrench looks the same size.
+  - *Strike blast size* adds a blast where the hyper-strike lands. It is off until you raise it, and
+    goes up to 20 (the Bomb Glove's is 2.5, the Box Breaker's 15). *Strike blast damage* is as strong as
+    the hyper-strike until you change it. You do not need the Box Breaker, which keeps working.
+  - The explosion you see is the Minirocket Tube's, always the same size. If you own that weapon's
+    acid or shock mod, enemies close to it get that effect too.
 - **Starting ammo** is what the weapon holds when you get it, never more than its max ammo.
 
 - **Shot distance** works for three weapons so far. The Seeker Gun goes from 25% to 300%. The

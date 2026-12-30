@@ -22,7 +22,9 @@ struct Weapon {
     const char* name;
 };
 
-inline constexpr std::array<Weapon, 24> kWeapons = {{
+inline constexpr int kWrench = 10;
+
+inline constexpr std::array<Weapon, 25> kWeapons = {{
     {30, "Lancer"},          {42, "Gravity Bomb"},    {22, "Chopper"},
     {26, "Blitz Gun"},       {23, "Pulse Rifle"},     {27, "Minirocket Tube"},
     {24, "Seeker Gun"},      {25, "Hoverbomb Gun"},   {29, "Lava Gun"},
@@ -31,14 +33,17 @@ inline constexpr std::array<Weapon, 24> kWeapons = {{
     {16, "Sheepinator"},     {43, "Zodiac"},          {44, "RYNO II"},
     {9, "Clank Zapper"},     {12, "Bomb Glove"},      {14, "Visibomb Gun"},
     {17, "Decoy Glove"},     {18, "Tesla Claw"},      {53, "Walloper"},
+    {kWrench, "OmniWrench"},
 }};
 
 enum class Stat {
-    Damage, FireRate, ShotSpeed, Distance, MaxAmmo, Price, AmmoPrice, Xp, BlastDamage, StartAmmo, BlastRadius
+    Damage, FireRate, ShotSpeed, Distance, MaxAmmo, Price, AmmoPrice, Xp, BlastDamage, StartAmmo, BlastRadius,
+    StrikeSize, StrikeDamage  // the blast the mod adds to the wrench's hyper-strike
 };
-inline constexpr int kStatCount = 11;
+inline constexpr int kStatCount = 13;
 
-enum class Width { F32, U16, S32, Percent };
+// Percent and Own are not in the record.
+enum class Width { F32, U16, S32, Percent, Own };
 
 // How a stat is named, and where the game's weapon record keeps it.
 struct StatInfo {
@@ -60,11 +65,13 @@ inline constexpr std::array<StatInfo, kStatCount> kStats = {{
     {"blast_damage", "Blast damage", 0x74, Width::F32},
     {"start_ammo", "Starting ammo", 0x92, Width::U16},
     {"blast_radius", "Blast radius %", 0, Width::Percent},  // not in the record: blast.cpp
+    {"strike_blast_size", "Strike blast size", 0, Width::Own},
+    {"strike_blast_damage", "Strike blast damage", 0, Width::Own},
 }};
 
 inline const StatInfo& info(Stat stat) { return kStats[static_cast<std::size_t>(stat)]; }
 
-// What the menu calls a stat of this weapon. The Walloper has a swing, not a blast.
+// What the menu calls a stat of this weapon. The Walloper and the wrench have a swing, not a blast.
 std::string label(int item, Stat stat);
 
 // Limits in percent of the game's own.
@@ -74,10 +81,11 @@ struct PercentLimits {
 };
 // Of a weapon's shot distance; none for a weapon whose distance the mod cannot change.
 std::optional<PercentLimits> distance_limits(int item);
-// Of the blast radius of a version of a weapon (the size of the Walloper's swing); none without one.
+// Of the blast radius of a version of a weapon (the size of the Walloper's swing, the wrench's reach); none without one.
 std::optional<PercentLimits> radius_limits(int item, int version);
 
-// Whether the weapon's second damage number is a blast's (or an arc's) of its own.
+// Whether the weapon's second damage number is a blast's (or an arc's, or the wrench's
+// hyper-strike's) of its own.
 bool has_blast_damage(int item);
 
 // One stat of one version of one weapon.

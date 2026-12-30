@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// The size of the game's blasts, and the Walloper's swing.
+// The size of the game's blasts, the Walloper's swing, and the wrench's reach and hyper-strike blast.
 //
 // A blast's radius is a number in each shot's code, not in the weapon table. The mod lets the game
 // do its own blast, then looks around the same point itself: with a bigger radius it hurts those
@@ -16,14 +16,26 @@ using RadiusOf = double (*)(int item);
 // The damage of the Walloper's swing, kWalloperDamage for the game's own.
 using WalloperDamage = double (*)();
 
+// The blast the mod adds where the wrench's hyper-strike lands, in the game's units; size 0 for none.
+struct Strike {
+    double size;
+    double damage;
+};
+using StrikeOf = Strike (*)();
+
 inline constexpr int kWalloper = 53;
 inline constexpr double kWalloperDamage = 3.0;  // a constant in the hero's code
 
 // Only while the mod loads.
-void load(openrac::Mod& mod, RadiusOf radius, WalloperDamage damage);
+void load(openrac::Mod& mod, RadiusOf radius, WalloperDamage damage, StrikeOf strike);
 
-// Whether the active profile changes any blast, and anything of the Walloper. With neither, the
-// game runs untouched.
-void enable(bool blasts, bool walloper);
+// What the active profile changes. With none of it, the game runs untouched.
+struct Enabled {
+    bool blasts = false;
+    bool walloper = false;
+    bool reach = false;   // the wrench's
+    bool strike = false;  // the blast of the hyper-strike
+};
+void enable(const Enabled& what);
 
 }  // namespace blast

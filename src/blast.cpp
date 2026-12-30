@@ -23,10 +23,12 @@ constexpr gaddr kMobySize = 0x100;
 constexpr gaddr kPosition = 0x10;
 constexpr gaddr kState = 0x20;  // u8, 0x80 and over once deleted
 constexpr gaddr kFlags = 0x34;
+constexpr gaddr kUpdate = 0x64;
 constexpr gaddr kVars = 0x68;
 constexpr gaddr kHitSlot = 0xA8;  // u8: the moby's waiting hit in the queue
 constexpr gaddr kClass = 0xAA;
 constexpr gaddr kCommand = 0xBC;
+constexpr std::uint8_t kDeleted = 0xFD;
 constexpr std::uint8_t kNoHit = 0xFF;
 constexpr std::uint32_t kTakesHits = 0x4000;
 
@@ -52,6 +54,36 @@ constexpr gaddr kHeroMoby = 0x2290;
 constexpr gaddr kHeroState = 0x2294;
 constexpr std::int32_t kSwinging = 0x1F;
 constexpr std::uint16_t kWalloperClass = 0xB4;
+
+// The wrench (wrench_update.c, structs/hero.h, structs/hero_attack.h).
+constexpr int kWrench = 10;
+constexpr std::uint16_t kWrenchClass = 0x47;
+constexpr gaddr kHeroHandle = 0xB60;  // the swing's segment now, then the tick before's
+constexpr gaddr kHeroTip = 0xB70;
+constexpr gaddr kHeroLastHandle = 0xB80;
+constexpr gaddr kHeroLastTip = 0xB90;
+constexpr gaddr kHeroAttack = 0xBFC;  // s16: the row of the attack table
+constexpr gaddr kHeroThrowFlip = 0xC0C;
+constexpr gaddr kHeroAnimChanging = 0xC2C;
+constexpr gaddr kHeroAnimFrame = 0xC38;
+constexpr gaddr kHeroMode = 0x229C;
+constexpr std::int32_t kSlamState = 0x14;
+constexpr std::int32_t kGrindAttackState = 0x2A;
+constexpr std::int32_t kMagnetAttackState = 0x6D;
+constexpr std::int32_t kAttackMode = 6;
+constexpr std::int32_t kGrindMode = 0xF;
+constexpr float kSlamLands = 25.7f;  // the frame of the hyper-strike's rumble and the Box Breaker
+constexpr gaddr kAttacks = 0x0025D990;  // in level 0's program, on both discs
+constexpr gaddr kAttackSize = 0x2C;
+constexpr gaddr kAttackFirst = 0x1C;  // the frames it hits from and to
+constexpr gaddr kAttackLast = 0x20;
+constexpr std::uint8_t kThrown = 10;  // the wrench's own states: flying out, coming back
+constexpr std::uint8_t kReturning = 11;
+constexpr std::uint32_t kHasTargetInfo = 0x20;
+
+// The Minirocket Tube's rocket: its explosion shows where the hyper-strike lands.
+constexpr int kRocketClass = 1498;
+constexpr int kRocketItem = 27;
 
 // The game's queries: the mobys a ball touches, and the first thing on a line.
 using BallFn = int (*)(gaddr position, int flags, gaddr skip, gaddr record, float radius);
@@ -90,6 +122,20 @@ struct Before {
     std::array<std::uint8_t, 0x50> vars{};
 };
 
+// A hit that was waiting before the explosion shown for the hyper-strike went off.
+struct Waiting {
+    gaddr target = 0;
+    std::uint32_t flags = 0;
+};
+
+// That explosion: a rocket whose own hits are taken back.
+struct Show {
+    gaddr moby = 0;
+    int ticks = 0;  // since it was made
+    std::uint32_t next_hit = 0;
+    std::array<Waiting, kQueueSize> waiting{};
+};
+
 struct State {
     openrac::Mod* mod = nullptr;
     bool pal = false;
@@ -98,9 +144,12 @@ struct State {
     WalloperDamage walloper_damage = nullptr;
     BallFn ball = nullptr;
     LineFn line = nullptr;
-    bool blasts = false;
-    bool walloper = false;
+    StrikeOf strike = nullptr;
+    bool gate = false;  // whether the mod is told of each moby's update
+    Enabled on;
     Before before;
+    Show show;
+    bool slam_armed = false;
 };
 State b;
 
@@ -394,15 +443,219 @@ void after(gaddr moby) {
     }
 }
 
+// ---- The wrench ----
+
+float length_of(const Vec& v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+Vec between(const Vec& from, const Vec& to, float part) {
+    return {from[0] + (to[0] - from[0]) * part, from[1] + (to[1] - from[1]) * part,
+            from[2] + (to[2] - from[2]) * part};
+}
+
+void add(Mobys& to, const Mobys& more) {
+    for (const gaddr moby : more) {
+        if (!holds(to, moby)) to.push_back(moby);
+    }
+}
+
+// Whether the swing hits in this tick, by the game's own test.
+bool swing_hits(std::int32_t state, std::int32_t mode, const Vec& stand, const Vec& tip) {
+    if (mode != kAttackMode && state != kGrindAttackState) return false;
+    if (memory().read<std::int32_t>(b.hero + kHeroAnimChanging) != 0) return false;
+    const int row = memory().read<std::int16_t>(b.hero + kHeroAttack);
+    if (row < 0 || row >= 64) return false;
+    const gaddr attack = b.mod->relocate_level(0, kAttacks) + static_cast<gaddr>(row) * kAttackSize;
+    const auto first = memory().read<std::int32_t>(attack + kAttackFirst);
+    const auto last = memory().read<std::int32_t>(attack + kAttackLast);
+    const float frame = memory().read<float>(b.hero + kHeroAnimFrame);
+    if (first < 0 || last > 300 || !(frame >= static_cast<float>(first) && frame <= static_cast<float>(last))) {
+        return false;
+    }
+    if (mode == kGrindMode || state == kMagnetAttackState || state == kSlamState) return true;
+    // Never behind him.
+    const float yaw = memory().read<float>(b.hero + kHeroRot + 8);
+    return std::cos(yaw) * (tip[0] - stand[0]) + std::sin(yaw) * (tip[1] - stand[1]) >= 0;
+}
+
+// Adds those a longer wrench reaches, or takes back the hits a shorter one does not.
+void reach(gaddr wrench, const Mobys& outer, float scale, float damage, const Vec& from, const Hit& hit,
+           const Vec& push) {
+    Mobys inner{wrench};
+    for (const std::uint32_t i : hits_of(wrench, b.before.next_hit)) {
+        const gaddr target = memory().read<gaddr>(queue(i) + 0x38);
+        if (scale > 1) {
+            inner.push_back(target);
+        } else if (memory().read<float>(queue(i) + 0x2C) == damage && !holds(outer, target)) {
+            take_back(i);
+        }
+    }
+    if (scale > 1) grow(inner, outer, wrench, from, hit, &push);
+}
+
+// Right after the wrench's update, in which it did its hits.
+void wrench_after(gaddr wrench) {
+    const float scale = scale_of(kWrench);
+    if (scale == 1 || memory().read<gaddr>(b.hero + kHeroHandMoby) != wrench) return;
+    const Vec stand = read_vec(b.hero + kHeroPosition);
+    const std::uint8_t state = b.before.state;
+    if (state == kThrown || state == kReturning) {
+        // The game's own shape: a ball of 0.4 at each end of it.
+        const KeepFound keep;
+        const Vec here = read_vec(wrench + kPosition);
+        const float damage = record_float(kWrench, kRecordDamage);
+        const Mobys outer = touched({here, 0.9f, 0, memory().read<gaddr>(b.hero + kHeroMoby)}, scale);
+        Vec push{here[0] - b.before.position[0], here[1] - b.before.position[1], 0};
+        const float length = length_of(push);
+        const float strength = state == kThrown ? 1.2f : 0.37f;
+        for (float& part : push) part = length > 0.001f ? part / length * strength : 0.0f;
+        push[2] = 1;
+        const auto flip = memory().read<std::int32_t>(b.hero + kHeroThrowFlip);
+        reach(wrench, outer, scale, damage, here,
+              {0x10000, 0, 1, damage, static_cast<std::uint16_t>(flip + 1), false}, push);
+        return;
+    }
+    if (state != 0) return;
+    const auto doing = memory().read<std::int32_t>(b.hero + kHeroState);
+    const auto mode = memory().read<std::int32_t>(b.hero + kHeroMode);
+    const Vec handle = read_vec(b.hero + kHeroHandle);
+    const Vec tip = read_vec(b.hero + kHeroTip);
+    if (!swing_hits(doing, mode, stand, tip)) return;
+    const Vec last_handle = read_vec(b.hero + kHeroLastHandle);
+    const Vec last_tip = read_vec(b.hero + kHeroLastTip);
+    const bool slam = doing == kSlamState;
+    const float damage = record_float(kWrench, slam ? kRecordBlast : kRecordDamage);
+    // The end of the wrench; a longer one is thicker too, a shorter one still gets to low enemies.
+    const float ball = (mode == kGrindMode ? 0.7f : slam ? 0.47f : 0.35f) * std::max(scale, 1.0f);
+    // What the swing passed in the tick, unless the points of the tick before are another swing's.
+    const float moved = length_of({tip[0] - last_tip[0], tip[1] - last_tip[1], tip[2] - last_tip[2]});
+    const int turns = moved < 3 ? 3 : 1;
+    const float full = length_of({tip[0] - handle[0], tip[1] - handle[1], tip[2] - handle[2]}) * scale;
+    const int balls = std::clamp(static_cast<int>(std::ceil(full / ball)), 1, 6);
+    const KeepFound keep;
+    const gaddr hero = memory().read<gaddr>(b.hero + kHeroMoby);
+    Mobys outer;
+    for (int turn = 1; turn <= turns; ++turn) {
+        const float part = static_cast<float>(turn) / static_cast<float>(turns);
+        const Vec from = between(last_handle, handle, part);
+        const Vec to = between(last_tip, tip, part);
+        for (int n = 1; n <= balls; ++n) {
+            const Vec at = between(from, to, scale * static_cast<float>(n) / static_cast<float>(balls));
+            add(outer, touched({at, ball, 0, hero}, 1));
+        }
+    }
+    const float yaw = memory().read<float>(b.hero + kHeroRot + 8);
+    const float strength = slam ? 1.55f : 1.0f;
+    reach(wrench, outer, scale, damage, stand, {0x10000, 0, 1, damage, kWrenchClass, false},
+          {std::cos(yaw) * strength, std::sin(yaw) * strength, 1});
+}
+
+// Whether the last to hurt `target` was `source`: the game makes a second hit by the same one
+// within ten ticks do nothing.
+bool just_hit_by(gaddr target, gaddr source) {
+    if ((memory().read<std::uint32_t>(target + kFlags) & kHasTargetInfo) == 0) return false;
+    const gaddr vars = memory().read<gaddr>(target + kVars);
+    if (vars == 0 || vars > kRamEnd - 0x20) return false;
+    const gaddr info = memory().read<gaddr>(vars);
+    if (info == 0 || info > kRamEnd - 0x30 || info % 4 != 0) return false;
+    return memory().read<gaddr>(info + 0x18) == source && memory().read<std::int16_t>(info + 0x1C) != 0;
+}
+
+// The blast of a hyper-strike that lands in this tick.
+void strike(gaddr hero) {
+    const Strike wanted = b.strike();
+    if (!(wanted.size > 0)) return;
+    const gaddr wrench = memory().read<gaddr>(b.hero + kHeroHandMoby);
+    const Vec stand = read_vec(b.hero + kHeroPosition);
+    Vec centre = read_vec(b.hero + kHeroTip);
+    const float apart = length_of({centre[0] - stand[0], centre[1] - stand[1], centre[2] - stand[2]});
+    if (!(apart < 5)) centre = stand;
+    const float damage = static_cast<float>(wanted.damage);
+    if (b.ball != nullptr && damage > 0) {
+        const KeepFound keep;
+        Mobys by_hero;
+        Mobys by_wrench;
+        for (const gaddr moby : touched({centre, static_cast<float>(wanted.size), 0x10, hero}, 1)) {
+            if (moby == wrench) continue;
+            (is_moby(wrench) && just_hit_by(moby, hero) ? by_wrench : by_hero).push_back(moby);
+        }
+        const Hit hit{0x830000, 2, 1, damage, kWrenchClass, false};
+        grow({}, by_hero, hero, centre, hit, nullptr);
+        grow({}, by_wrench, wrench, centre, hit, nullptr);
+    }
+    // Only for show, so only where its own hits can be taken back.
+    if (!b.gate) return;
+    // From just above the ground into it; a rocket flies as far in a tick as its velocity is long.
+    const float yaw = memory().read<float>(b.hero + kHeroRot + 8);
+    const float from[3] = {centre[0], centre[1], centre[2] + 0.6f};
+    const float velocity[3] = {0.2f * std::cos(yaw), 0.2f * std::sin(yaw), -1.2f};
+    const int slot = b.mod->moby_spawn_live(kRocketClass, from, velocity, -1, -1, kRocketItem,
+                                            OPENRAC_SPAWN_LIVE_DETONATE);
+    const gaddr table = memory().read<gaddr>(b.mod->relocate(kMobyTable));
+    b.show.ticks = 0;
+    if (slot < 0 || table == 0) return;
+    const gaddr rocket = table + static_cast<gaddr>(slot) * kMobySize;
+    if (memory().read<gaddr>(rocket + kUpdate) == 0) {
+        // This level has no such rocket: the moby would stay forever, unseen.
+        memory().write(rocket + kState, kDeleted);
+        return;
+    }
+    b.show.moby = rocket;
+}
+
+void slam(gaddr hero) {
+    // It goes off in its first update; one that never had it went with its level.
+    if (b.show.moby != 0 && ++b.show.ticks > 3) b.show.moby = 0;
+    if (memory().read<std::int32_t>(b.hero + kHeroState) != kSlamState) {
+        b.slam_armed = false;
+        return;
+    }
+    if (memory().read<std::int32_t>(b.hero + kHeroAnimChanging) != 0) return;
+    if (!(memory().read<float>(b.hero + kHeroAnimFrame) > kSlamLands)) {
+        b.slam_armed = true;
+    } else if (b.slam_armed) {
+        b.slam_armed = false;
+        strike(hero);
+    }
+}
+
+void show_before() {
+    b.show.next_hit = next_hit();
+    for (std::uint32_t i = 0; i < kQueueSize; ++i) {
+        const gaddr target = memory().read<gaddr>(queue(i) + 0x38);
+        const bool waits = is_moby(target) && memory().read<std::uint8_t>(target + kHitSlot) == i;
+        b.show.waiting[i] = {waits ? target : 0, memory().read<std::uint32_t>(queue(i) + 0x24)};
+    }
+}
+
+// The rocket has gone off: its hits are taken back, and those they replaced wait again.
+void show_after() {
+    const std::vector<std::uint32_t> hits = hits_of(b.show.moby, b.show.next_hit);
+    for (const std::uint32_t i : hits) take_back(i);
+    for (std::uint32_t i = 0; i < kQueueSize; ++i) {
+        const gaddr target = b.show.waiting[i].target;
+        if (target == 0 || std::find(hits.begin(), hits.end(), i) != hits.end()
+            || memory().read<gaddr>(queue(i) + 0x38) != target) continue;
+        const auto now = memory().read<std::uint8_t>(target + kHitSlot);
+        if (now != kNoHit && now != i) continue;
+        memory().write(target + kHitSlot, static_cast<std::uint8_t>(i));
+        memory().write(queue(i) + 0x24, b.show.waiting[i].flags);
+    }
+    b.show.moby = 0;
+}
+
 int on_moby(void*, int slot, int phase) {
-    if (!b.blasts || slot < 0) return 0;
+    if (!(b.on.blasts || b.on.reach || b.show.moby != 0) || slot < 0) return 0;
     if (phase == OPENRAC_MOBY_BEFORE) {
         b.before.slot = -1;
         const gaddr table = memory().read<gaddr>(b.mod->relocate(kMobyTable));
         const gaddr moby = table + static_cast<gaddr>(slot) * kMobySize;
         if (table == 0 || !is_moby(moby)) return 0;
         const auto oclass = memory().read<std::uint16_t>(moby + kClass);
-        if (weapon_of(oclass) == 0) return 0;
+        const bool shown = moby == b.show.moby;
+        if (shown && oclass != kRocketClass) b.show.moby = 0;
+        if (!shown && !(b.on.blasts && weapon_of(oclass) != 0) && !(b.on.reach && oclass == kWrenchClass)) {
+            return 0;
+        }
+        if (b.show.moby == moby) show_before();
         Before& was = b.before;
         was.slot = slot;
         was.moby = moby;
@@ -418,7 +671,15 @@ int on_moby(void*, int slot, int phase) {
         }
     } else if (phase == OPENRAC_MOBY_AFTER && slot == b.before.slot) {
         b.before.slot = -1;
-        if (memory().read<std::uint16_t>(b.before.moby + kClass) == b.before.oclass) after(b.before.moby);
+        if (b.before.moby == b.show.moby) {
+            show_after();
+        } else if (memory().read<std::uint16_t>(b.before.moby + kClass) != b.before.oclass) {
+            return 0;
+        } else if (b.before.oclass == kWrenchClass) {
+            if (b.ball != nullptr) wrench_after(b.before.moby);
+        } else {
+            after(b.before.moby);
+        }
     }
     return 0;
 }
@@ -426,7 +687,7 @@ int on_moby(void*, int slot, int phase) {
 // The Walloper: no shot, but three balls in front of Ratchet for part of the swing.
 template <class Original>
 void hero_update(Original original) {
-    if (!b.walloper) {
+    if (!b.on.walloper && !b.on.strike) {
         original();
         return;
     }
@@ -436,6 +697,8 @@ void hero_update(Original original) {
     const std::uint32_t first = next_hit();
     original();
     const gaddr hero = memory().read<gaddr>(b.hero + kHeroMoby);
+    if (b.on.strike && is_moby(hero)) slam(hero);
+    if (!b.on.walloper) return;
     const gaddr hand = memory().read<gaddr>(b.hero + kHeroHandMoby);
     // A state that began in this very update is in its first tick, before any hit.
     if (!swinging || !is_moby(hero) || !is_moby(hand)
@@ -493,31 +756,34 @@ Fn find(gaddr address) {
 
 }  // namespace
 
-void load(openrac::Mod& mod, RadiusOf radius, WalloperDamage damage) {
+void load(openrac::Mod& mod, RadiusOf radius, WalloperDamage damage, StrikeOf strike) {
     b.mod = &mod;
     b.pal = mod.version() == "pal";
     b.hero = b.pal ? 0x00189EA0 : 0x00189E20;
     b.radius = radius;
     b.walloper_damage = damage;
+    b.strike = strike;
     b.ball = find<BallFn>(b.pal ? 0x00277DE8 : 0x00277F48);  // coll_process_hit
     b.line = find<LineFn>(b.pal ? 0x00276098 : 0x002761F8);  // CollLine
     if (b.ball == nullptr || b.line == nullptr || !mod.has_hook_entry()) {
-        mod.warn("blast radius and Walloper hit size cannot be changed on this OpenRAC");
+        mod.warn("blast radius, wrench reach and Walloper hit size cannot be changed on this OpenRAC");
         b.ball = nullptr;
     } else {
         try {
             mod.on_moby_update(on_moby);
+            b.gate = true;
         } catch (const openrac::Error& e) {
-            mod.warn(std::string("blast radius cannot be changed, maybe because of another mod: ") + e.what());
+            mod.warn(std::string("blast radius and wrench reach cannot be changed, maybe because of another mod: ") + e.what());
         }
     }
     mod.hook<openrac::rac2::Hero_Update>([](auto original) { hero_update(original); });
 }
 
-void enable(bool blasts, bool walloper) {
-    b.blasts = blasts && b.ball != nullptr;
-    b.walloper = walloper;
+void enable(const Enabled& what) {
+    b.on = what;
+    b.on.blasts = what.blasts && b.ball != nullptr;
     b.before.slot = -1;
+    if (!what.strike) b.show.moby = 0;
 }
 
 }  // namespace blast

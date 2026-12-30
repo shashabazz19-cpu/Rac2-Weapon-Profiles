@@ -138,6 +138,10 @@ double original_value(const Table& table, int item, int version, int record, Sta
             return field<std::uint16_t>(table, record, offset);
         case Width::S32:
             return std::max(0, field<std::int32_t>(table, record, offset));
+        case Width::Own:
+            // The blast is off, and as strong as the hyper-strike itself.
+            return stat == Stat::StrikeDamage
+                       ? original_value(table, item, version, record, Stat::BlastDamage) : 0;
         case Width::Percent:
             return (stat == Stat::Distance ? distance_limits(item) : radius_limits(item, version)) ? 100 : 0;
     }
@@ -147,6 +151,13 @@ double original_value(const Table& table, int item, int version, int record, Sta
 // Whether the menu offers the stat for this version, and a profile's number for it counts.
 bool offers(const Table& table, const Key& key, int record) {
     if (key.stat == Stat::BlastDamage && !has_blast_damage(key.item)) return false;
+    if (key.item == kWrench) {
+        if (key.stat == Stat::StrikeSize) return true;
+        if (key.stat != Stat::Damage && key.stat != Stat::BlastDamage && key.stat != Stat::BlastRadius
+            && key.stat != Stat::StrikeDamage) return false;
+    } else if (info(key.stat).width == Width::Own) {
+        return false;
+    }
     // A weapon may come empty and still use ammo.
     const Stat sign = key.stat == Stat::StartAmmo ? Stat::MaxAmmo : key.stat;
     return original_value(table, key.item, key.version, record, sign) > 0;
@@ -158,7 +169,7 @@ struct Value {
 };
 
 // The active profile's value of a stat. Without a number of its own, blast damage goes with the
-// damage, and starting ammo is never more than the max.
+// damage, the hyper-strike's added blast with the hyper-strike's damage, and starting ammo is never more than the max.
 Value wanted_value(const Table& table, const Key& key, int record) {
     double original = original_value(table, key.item, key.version, record, key.stat);
     const Profile* profile = active_profile();
@@ -167,6 +178,8 @@ Value wanted_value(const Table& table, const Key& key, int record) {
     if (key.stat == Stat::BlastDamage) {
         const Value damage = wanted_value(table, {key.item, key.version, Stat::Damage}, record);
         if (damage.value != damage.original) original *= damage.value / damage.original;
+    } else if (key.stat == Stat::StrikeDamage) {
+        original = wanted_value(table, {key.item, key.version, Stat::BlastDamage}, record).value;
     } else if (key.stat == Stat::StartAmmo) {
         most = wanted_value(table, {key.item, key.version, Stat::MaxAmmo}, record).value;
         original = std::min(original, most);
@@ -194,6 +207,7 @@ void write_stat(const Table& table, gaddr base, int record, Stat stat, double va
             memory.write(at, static_cast<std::int32_t>(value));
             break;
         case Width::Percent:
+        case Width::Own:
             break;
     }
 }
@@ -210,16 +224,21 @@ bool has_say(const Profile& profile, const Key& key) {
 void arm_blasts() {
     bool blasts = false;
     bool walloper = false;
+    bool reach = false;
+    bool strike = false;
     if (const Profile* profile = active_profile()) {
         for (const auto& [key, value] : profile->values) {
             if (key.item == blast::kWalloper) {
                 walloper = walloper || key.stat == Stat::Damage || key.stat == Stat::BlastRadius;
+            } else if (key.item == kWrench) {
+                reach = reach || (key.stat == Stat::BlastRadius && value != 100);
+                strike = strike || (key.stat == Stat::StrikeSize && value > 0);
             } else if (key.stat == Stat::BlastRadius) {
                 blasts = blasts || value != 100;
             }
         }
     }
-    blast::enable(blasts, walloper);
+    blast::enable({blasts, walloper, reach, strike});
 }
 
 // Writes the active profile into the level's table. A stat no profile has touched is left alone, so
@@ -238,7 +257,8 @@ void apply() {
                 const Stat stat = static_cast<Stat>(i);
                 const Key key{weapon.item, static_cast<int>(v) + 1, stat};
                 const bool has = profile != nullptr && has_say(*profile, key);
-                if (info(stat).width == Width::Percent || (!has && written.count(key) == 0)) continue;
+                if (info(stat).width == Width::Percent || info(stat).width == Width::Own
+                    || (!has && written.count(key) == 0)) continue;
                 // The Walloper's damage is not the table's.
                 if (weapon.item == blast::kWalloper && stat == Stat::Damage) continue;
                 const double own = original_value(*table, key.item, key.version, records[v], stat);
@@ -404,7 +424,7 @@ struct Group {
 };
 const std::vector<Group> kGroups = {
     {"Combat", {Stat::Damage, Stat::BlastDamage, Stat::BlastRadius, Stat::FireRate, Stat::ShotSpeed,
-                Stat::Distance}},
+                Stat::Distance, Stat::StrikeSize, Stat::StrikeDamage}},
     {"Ammo and prices", {Stat::MaxAmmo, Stat::StartAmmo, Stat::Price, Stat::AmmoPrice, Stat::Xp}},
 };
 constexpr int kStatRow = 3;  // the first stat's row, after the weapon, the version and the group
@@ -437,7 +457,8 @@ void show_edit() {
         const Value now = wanted_value(*table, key, record);
         s.rows.push_back(stat);
         content.items.push_back(stepper(label(weapon.item, stat),
-                                        format_number(now.value) + (now.value == now.original ? "" : " *")));
+                                        (stat == Stat::StrikeSize && now.value == 0 ? "Off" : format_number(now.value))
+                                            + (now.value == now.original ? "" : " *")));
     }
     content.items.push_back(openrac::UiItem::button("Reset this version"));
     s.edit.set(content);
@@ -646,7 +667,10 @@ void load(openrac::Mod& mod) {
     if (!mod.on_weapon_fire(on_shot)) mod.warn("shot distance cannot be changed here");
     blast::load(
         mod, [](int item) { return held_value(item, Stat::BlastRadius, 100); },
-        [] { return held_value(blast::kWalloper, Stat::Damage, blast::kWalloperDamage); });
+        [] { return held_value(blast::kWalloper, Stat::Damage, blast::kWalloperDamage); },
+        [] {
+            return blast::Strike{held_value(kWrench, Stat::StrikeSize, 0), held_value(kWrench, Stat::StrikeDamage, 0)};
+        });
 
     try {
         s.main = mod.ui_page(on_main);
@@ -660,4 +684,4 @@ void load(openrac::Mod& mod) {
 
 }  // namespace
 
-OPENRAC_MOD_CPP("rac2-weapon-profiles", "0.2.0", load)
+OPENRAC_MOD_CPP("rac2-weapon-profiles", "0.3.0", load)

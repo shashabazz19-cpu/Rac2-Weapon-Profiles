@@ -23,6 +23,8 @@ static void text() {
     p.values[{12, 2, Stat::BlastRadius}] = 200;
     p.values[{27, 1, Stat::BlastDamage}] = 40;
     p.values[{27, 1, Stat::StartAmmo}] = 0;
+    p.values[{kWrench, 3, Stat::StrikeSize}] = 6.5;
+    p.values[{kWrench, 3, Stat::StrikeDamage}] = 90;
     std::vector<std::string> warnings;
     const Profile back = from_text(to_text(p), warnings);
     CHECK(warnings.empty());
@@ -50,6 +52,12 @@ static void numbers() {
         CHECK(step_value(30, stat, up, original, -1) == original);
         CHECK(step_value(30, stat, down, original, 1) == original);
     }
+    // The hyper-strike's blast starts from none, and comes back to it.
+    CHECK(step_value(kWrench, Stat::StrikeSize, 0, 0, 1) == 0.5);
+    CHECK(step_value(kWrench, Stat::StrikeSize, 0.5, 0, -1) == 0);
+    CHECK(step_value(kWrench, Stat::StrikeSize, 0, 0, -1) == 0);
+    CHECK(clamp_value(kWrench, Stat::StrikeSize, 99, 0) == 20);
+    CHECK(clamp_value(kWrench, Stat::BlastRadius, 10, 100) == 50);
     // Limits never cut what the game itself has.
     CHECK(clamp_value(30, Stat::Damage, 1500000, 1500000) == 1500000);
     CHECK(clamp_value(30, Stat::MaxAmmo, 5000, 200) == 999);

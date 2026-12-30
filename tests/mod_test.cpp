@@ -131,6 +131,7 @@ static void place(int slot, std::uint16_t oclass, float x, std::uint32_t flags =
     std::memset(g_ram.data() + kVars + static_cast<gaddr>(slot) * 0x100, 0, 0x100);
 }
 
+static int g_shown = 0;
 static void (*g_hero_body)() = nullptr;
 static void game_hero() { if (g_hero_body) g_hero_body(); }
 
@@ -147,6 +148,8 @@ static std::int32_t game_load(std::int32_t level, std::int32_t) {
         put<std::uint8_t>(rec(item + 60) + 4, 1);
     }
     fill(53, 0, 0, 7);
+    fill(10, 0, 70, 4);
+    fill(70, 10, 0, 6);
     put<gaddr>(kMobyTable, kMobys);
     return level;
 }
@@ -219,6 +222,17 @@ static openrac_api make_api() {
         return OPENRAC_HOOK_OK;
     };
     api.relocate_data = [](openrac_gaddr a) { return a; };
+    api.relocate_level_data = [](int level, openrac_gaddr a) {
+        CHECK(level == 0);
+        return a;
+    };
+    api.moby_spawn_live = [](openrac_mod*, const openrac_spawn_live* shot) -> int {
+        CHECK(shot->oclass == 1498 && shot->flags == OPENRAC_SPAWN_LIVE_DETONATE && shot->velocity[2] < 0);
+        ++g_shown;
+        place(9, 1498, shot->position[0]);
+        put<gaddr>(moby(9) + 0x64, 0x1000);
+        return 9;
+    };
     api.loaded_level = [] { return g_level; };
     api.data_dir = [](openrac_mod*) { return g_dir.c_str(); };
     api.weapon_record = [](openrac_mod*, std::int32_t item) -> openrac_gaddr {
@@ -473,6 +487,145 @@ static void walloper() {
     g_hero_body = nullptr;
 }
 
+// ---- The wrench ----
+
+// Ratchet at 100 with the wrench (slot 1) out along x, its tip at 101.5.
+static void hold_wrench(std::int32_t state, std::int32_t mode, float frame) {
+    std::memset(g_ram.data() + kMobys, 0, kSlots2 * kMobySize);
+    place(0, 1, 100);
+    place(1, 0x47, 100.5f);
+    const auto vec = [](gaddr at, float x) {
+        put<float>(g_hero_record + at, x);
+        put<float>(g_hero_record + at + 4, 100.0f);
+        put<float>(g_hero_record + at + 8, 100.0f);
+    };
+    vec(0x80, 100);
+    for (const gaddr at : {0xB60u, 0xB80u}) vec(at, 100.3f);
+    for (const gaddr at : {0xB70u, 0xB90u}) vec(at, 101.5f);
+    put<float>(g_hero_record + 0x98, 0.0f);
+    put<gaddr>(g_hero_record + 0x1220, moby(1));
+    put<gaddr>(g_hero_record + 0x2290, moby(0));
+    put<std::int32_t>(g_hero_record + 0x2294, state);
+    put<std::int32_t>(g_hero_record + 0x229C, mode);
+    put<std::int16_t>(g_hero_record + 0xBFC, 2);
+    put<std::int32_t>(g_hero_record + 0xC2C, 0);
+    put<float>(g_hero_record + 0xC38, frame);
+    put<std::int32_t>(0x0025D990 + 2 * 0x2C + 0x1C, 5);
+    put<std::int32_t>(0x0025D990 + 2 * 0x2C + 0x20, 30);
+}
+
+static void wrench() {
+    auto& values = s.store->at(s.active)->values;
+    const auto swing = [&](double percent, std::int32_t state, float frame, float own) {
+        values.clear();
+        values[{10, 1, Stat::BlastRadius}] = percent;
+        apply();
+        hold_wrench(state, 6, frame);
+        place(2, 500, 100.9f);
+        place(3, 500, 101.6f);
+        place(4, 500, 102.6f);
+        place(5, 500, 98.5f);  // behind him
+        g_gate(nullptr, 1, OPENRAC_MOBY_BEFORE);
+        if (own > 0) {
+            hurt(2, 1, own, 0x47);
+            hurt(3, 1, own, 0x47);
+        }
+        g_gate(nullptr, 1, OPENRAC_MOBY_AFTER);
+        CHECK(waiting(0) == 0 && waiting(1) == 0 && waiting(5) == 0);
+    };
+    const auto expect = [](float close, float edge, float away) {
+        CHECK(waiting(2) == close && waiting(3) == edge && waiting(4) == away);
+    };
+    swing(100, 0x13, 10, 4);
+    expect(4, 4, 0);
+    swing(200, 0x13, 10, 4);
+    expect(4, 4, 4);
+    swing(200, 0x14, 10, 8);  // the hyper-strike has its own damage
+    expect(8, 8, 8);
+    swing(50, 0x13, 10, 4);
+    expect(4, 0, 0);
+    swing(200, 0x13, 3, 0);  // before the frames that hit, and after them
+    expect(0, 0, 0);
+    swing(200, 0x13, 31, 0);
+    expect(0, 0, 0);
+    // Thrown: 0.9 around it.
+    for (const double percent : {200.0, 50.0}) {
+        values[{10, 1, Stat::BlastRadius}] = percent;
+        apply();
+        hold_wrench(0, 0, 0);
+        place(1, 0x47, 110);
+        place(2, 500, 110.3f);
+        place(3, 500, 110.8f);
+        place(4, 500, 111.5f);
+        put<std::uint8_t>(moby(1) + 0x20, 10);
+        g_gate(nullptr, 1, OPENRAC_MOBY_BEFORE);
+        hurt(2, 1, 4, 1);
+        hurt(3, 1, 4, 1);
+        g_gate(nullptr, 1, OPENRAC_MOBY_AFTER);
+        expect(4, percent == 50 ? 0.0f : 4.0f, percent == 50 ? 0.0f : 4.0f);
+    }
+
+    // The hyper-strike's blast: once, as it lands.
+    const auto hero_update = reinterpret_cast<void (*)()>(g_hero_hook);
+    const auto land = [&] {
+        hold_wrench(0x14, 6, 20);
+        place(2, 500, 104);
+        place(3, 500, 106);
+        place(4, 500, 108);
+        put<float>(moby(9) + 0x10, 0);
+        g_shown = 0;
+        hero_update();
+        CHECK(waiting(2) == 0 && g_shown == 0);
+        put<float>(g_hero_record + 0xC38, 26.0f);
+        hero_update();
+    };
+    values.clear();
+    apply();
+    land();
+    expect(0, 0, 0);
+    CHECK(g_shown == 0);
+    values[{10, 1, Stat::StrikeSize}] = 5;
+    apply();
+    land();
+    expect(8, 8, 0);  // as strong as the strike itself
+    CHECK(waiting(0) == 0 && g_shown == 1);
+    // The explosion shown hurts nobody, and what was waiting still does.
+    hurt(4, 1, 3);
+    g_gate(nullptr, 9, OPENRAC_MOBY_BEFORE);
+    hurt(2, 9, 50);
+    hurt(2, 9, 60);
+    hurt(5, 9, 50);
+    hurt(4, 9, 60);
+    put<std::uint8_t>(moby(9) + 0x20, 0x80);
+    g_gate(nullptr, 9, OPENRAC_MOBY_AFTER);
+    expect(8, 8, 3);
+    CHECK(waiting(5) == 0);
+    // Not again in the same strike, and the next rocket is a real one.
+    hero_update();
+    CHECK(g_shown == 1);
+    place(9, 1498, 100);
+    g_gate(nullptr, 9, OPENRAC_MOBY_BEFORE);
+    hurt(2, 9, 60);
+    g_gate(nullptr, 9, OPENRAC_MOBY_AFTER);
+    CHECK(waiting(2) == 60);
+    // Its own damage; and one Ratchet has just hurt is hurt by the wrench, or the game would skip it.
+    values[{10, 1, Stat::StrikeDamage}] = 90;
+    apply();
+    hold_wrench(0x14, 6, 20);
+    hero_update();
+    place(2, 500, 104, 0x4020);
+    place(3, 500, 105);
+    put<gaddr>(kVars + 0x200, kVars + 0x280);
+    put<gaddr>(kVars + 0x298, moby(0));
+    put<std::int16_t>(kVars + 0x29C, 4);
+    put<float>(g_hero_record + 0xC38, 26.0f);
+    hero_update();
+    CHECK(waiting(2) == 90 && waiting(3) == 90);
+    CHECK(get<gaddr>(kHits + get<std::uint8_t>(moby(2) + 0xA8) * 0x40u + 0x20) == moby(1));
+    CHECK(get<gaddr>(kHits + get<std::uint8_t>(moby(3) + 0xA8) * 0x40u + 0x20) == moby(0));
+    CHECK(g_stack == kStack);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) g_version = argv[1];
     if (g_version == "pal") g_hero_record = 0x00189EA0;
@@ -592,10 +745,25 @@ int main(int argc, char** argv) {
     while (row(1, "Weapon") != "Walloper") event(1, OPENRAC_UI_CHANGE, 0, 2);
     CHECK(row(1, "Damage") == "3" && row(1, "Hit size %") == "100");
 
+    event(1, OPENRAC_UI_CHANGE, 0, 2);
+    CHECK(row(1, "Weapon") == "OmniWrench" && row(1, "Damage") == "4" && row(1, "Reach %") == "100");
+    CHECK(row(1, "Hyper-strike damage") == "8" && row(1, "Shots a second") == "none");
+    CHECK(row(1, "Strike blast size") == "Off" && row(1, "Strike blast damage") == "8");
+    event(1, OPENRAC_UI_CHANGE, row_index(1, "Damage"), 2);
+    CHECK(get<float>(rec(10) + 0x70) > 4 && row(1, "Hyper-strike damage") == row(1, "Strike blast damage"));
+    event(1, OPENRAC_UI_CHANGE, row_index(1, "Strike blast size"), 2);
+    CHECK(row(1, "Strike blast size") == "0.5 *");
+    event(1, OPENRAC_UI_CHANGE, 2, 2);
+    CHECK(row(1, "Weapon price") == "none" && row(1, "Max ammo") == "none");
+    event(1, OPENRAC_UI_CHANGE, 2, 0);
+    event(1, OPENRAC_UI_CHOOSE, row_index(1, "Reset this version"));
+    CHECK(row(1, "Strike blast size") == "Off" && get<float>(rec(10) + 0x70) == 4);
+
     const auto kept = values;
     blasts();
     lava();
     walloper();
+    wrench();
     values = kept;
     apply();
 
