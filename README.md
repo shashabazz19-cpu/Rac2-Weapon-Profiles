@@ -20,8 +20,25 @@ are on.
 
 ## What a profile can change
 
-Each version of each weapon has its own numbers: damage, shots a second, shot speed, max ammo,
-weapon price, ammo price and the XP it needs to upgrade. The menu only lists the ones a weapon has.
+Each version of each weapon has its own numbers. The menu only lists the ones a weapon has, in two
+groups that its *Stats* row switches between:
+
+- **Combat:** damage, blast damage, blast radius, shots a second, shot speed and shot distance.
+- **Ammo and prices:** max ammo, starting ammo, weapon price, ammo price and the XP it needs to
+  upgrade.
+
+What to know about some of them:
+
+- **Blast damage** is what a shot does around the point it hits, for the Minirocket Tube, RYNO II,
+  Seeker Gun, Gravity Bomb, Bouncer, Pulse Rifle, Lava Gun and Plasma Coil. Until you change it, it
+  goes up and down with the damage.
+- **Blast radius** goes from 25% to 300% for the Bomb Glove, Minirocket Tube, RYNO II, Visibomb Gun,
+  Hoverbomb Gun, Gravity Bomb, Seeker Gun, the upgraded Pulse Rifle and the first Lava Gun. Only the
+  reach changes: the explosion looks the same size. Enemies hit only because of the bigger radius
+  take the damage, but not the effect of a weapon mod such as acid or shock. A Pulse Rifle shot that
+  hits something right in front of the barrel keeps the game's radius.
+- **Hit size** is the Walloper's reach, from 50% to 300%.
+- **Starting ammo** is what the weapon holds when you get it, never more than its max ammo.
 
 - **Shot distance** works for three weapons so far. The Seeker Gun goes from 25% to 300%. The
   Minirocket Tube and the RYNO II go from 25% to 100%, because the game deletes their rockets at a
@@ -53,6 +70,9 @@ name = My Balance
 [Lancer V1]
 damage = 12.5
 max_ammo = 300
+
+[Bomb Glove V1]
+blast_radius = 200
 ```
 
 ## Building
@@ -65,7 +85,7 @@ ctest --test-dir build
 ```
 
 Then add `build/package/rac2_weapon_profiles` in the launcher's Mods tab. A push builds every
-platform on GitHub, and a tag such as `v0.1.0` publishes a release the launcher can install from.
+platform on GitHub, and a tag such as `v0.2.0` publishes a release the launcher can install from.
 
 ## License
 

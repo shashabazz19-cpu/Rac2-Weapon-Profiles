@@ -20,6 +20,9 @@ static void text() {
     p.values[{30, 1, Stat::Damage}] = 12.5;
     p.values[{30, 2, Stat::MaxAmmo}] = 300;
     p.values[{24, 1, Stat::Distance}] = 150;
+    p.values[{12, 2, Stat::BlastRadius}] = 200;
+    p.values[{27, 1, Stat::BlastDamage}] = 40;
+    p.values[{27, 1, Stat::StartAmmo}] = 0;
     std::vector<std::string> warnings;
     const Profile back = from_text(to_text(p), warnings);
     CHECK(warnings.empty());
@@ -54,6 +57,11 @@ static void numbers() {
     CHECK(clamp_value(27, Stat::Distance, 200, 100) == 100);
     CHECK(clamp_value(24, Stat::Distance, 200, 100) == 200);
     CHECK(!distance_limits(30));
+    CHECK(clamp_value(12, Stat::BlastRadius, 900, 100) == 300);
+    CHECK(clamp_value(53, Stat::BlastRadius, 10, 100) == 50);
+    CHECK(step_value(12, Stat::BlastRadius, 100, 100, 1) == 105);
+    CHECK(step_value(12, Stat::StartAmmo, 0, 0, 1) == 5);
+    CHECK(!radius_limits(23, 1) && radius_limits(23, 2) && radius_limits(29, 1) && !radius_limits(29, 2));
     CHECK(format_number(12.5) == "12.5");
     CHECK(format_number(100) == "100");
 }

@@ -77,15 +77,49 @@ bool is_slot_file(const fs::path& path) {
 
 }  // namespace
 
-std::optional<DistanceLimits> distance_limits(int item) {
+std::string label(int item, Stat stat) {
+    return item == 53 && stat == Stat::BlastRadius ? "Hit size %" : info(stat).label;
+}
+
+std::optional<PercentLimits> radius_limits(int item, int version) {
+    switch (item) {
+        case 12:  // Bomb Glove
+        case 14:  // Visibomb Gun
+        case 24:  // Seeker Gun
+        case 25:  // Hoverbomb Gun
+        case 27:  // Minirocket Tube
+        case 42:  // Gravity Bomb
+        case 44:  // RYNO II
+            return PercentLimits{25, 300};
+        case 23:  // only the upgraded Pulse Rifle's bolts blow up
+            return version >= 2 ? std::optional(PercentLimits{25, 300}) : std::nullopt;
+        case 29:  // the upgraded Lava Gun no longer splashes
+            return version == 1 ? std::optional(PercentLimits{25, 300}) : std::nullopt;
+        case 53:  // Walloper
+            return PercentLimits{50, 300};
+        default:
+            return std::nullopt;
+    }
+}
+
+bool has_blast_damage(int item) {
+    switch (item) {
+        case 23: case 24: case 27: case 28: case 29: case 37: case 42: case 44:
+            return true;
+        default:
+            return false;
+    }
+}
+
+std::optional<PercentLimits> distance_limits(int item) {
     switch (item) {
         // The game deletes these rockets at a fixed distance from Ratchet, so only shorter works.
         case 27:
         case 44:
-            return DistanceLimits{25, 100};
+            return PercentLimits{25, 100};
         // The seeker only has a flight time.
         case 24:
-            return DistanceLimits{25, 300};
+            return PercentLimits{25, 300};
         default:
             return std::nullopt;
     }
@@ -99,15 +133,20 @@ double clamp_value(int item, Stat stat, double value, double original) {
     if (info(stat).width != Width::F32) value = std::round(value);
     switch (stat) {
         case Stat::Damage:
+        case Stat::BlastDamage:
             return within(0, 1000000);
         case Stat::FireRate:  // the game divides by it
             return within(0.1, 60);
         case Stat::ShotSpeed:  // the game divides by it, and a very fast shot flies through walls
             return within(original * 0.1, original * 5);
         case Stat::Distance: {
-            const auto limits = distance_limits(item).value_or(DistanceLimits{100, 100});
+            const auto limits = distance_limits(item).value_or(PercentLimits{100, 100});
             return within(limits.least, limits.most);
         }
+        case Stat::BlastRadius:
+            return within(item == 53 ? 50 : 25, 300);
+        case Stat::StartAmmo:
+            return within(0, 999);
         case Stat::MaxAmmo:  // the counters have three digits
             return within(1, 999);
         case Stat::Price:
@@ -122,7 +161,7 @@ double clamp_value(int item, Stat stat, double value, double original) {
 
 double step_value(int item, Stat stat, double value, double original, int direction) {
     double step = 5.0;
-    if (stat != Stat::Distance) {
+    if (info(stat).width != Width::Percent && !(stat == Stat::StartAmmo && original <= 0)) {
         // The nearest 1, 2 or 5 times a power of ten to a twentieth of the original.
         const double raw = std::max(original * 0.05, 1e-6);
         const double power = std::pow(10.0, std::floor(std::log10(raw)));

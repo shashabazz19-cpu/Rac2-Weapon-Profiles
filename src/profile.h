@@ -33,8 +33,10 @@ inline constexpr std::array<Weapon, 24> kWeapons = {{
     {17, "Decoy Glove"},     {18, "Tesla Claw"},      {53, "Walloper"},
 }};
 
-enum class Stat { Damage, FireRate, ShotSpeed, Distance, MaxAmmo, Price, AmmoPrice, Xp };
-inline constexpr int kStatCount = 8;
+enum class Stat {
+    Damage, FireRate, ShotSpeed, Distance, MaxAmmo, Price, AmmoPrice, Xp, BlastDamage, StartAmmo, BlastRadius
+};
+inline constexpr int kStatCount = 11;
 
 enum class Width { F32, U16, S32, Percent };
 
@@ -55,17 +57,28 @@ inline constexpr std::array<StatInfo, kStatCount> kStats = {{
     {"price", "Weapon price", 0x80, Width::S32},
     {"ammo_price", "Ammo price", 0x88, Width::U16},
     {"xp_needed", "XP to upgrade", 0x6C, Width::S32},
+    {"blast_damage", "Blast damage", 0x74, Width::F32},
+    {"start_ammo", "Starting ammo", 0x92, Width::U16},
+    {"blast_radius", "Blast radius %", 0, Width::Percent},  // not in the record: blast.cpp
 }};
 
 inline const StatInfo& info(Stat stat) { return kStats[static_cast<std::size_t>(stat)]; }
 
-// Limits of a weapon's shot distance in percent of the game's; none for a weapon whose distance
-// the mod cannot change.
-struct DistanceLimits {
+// What the menu calls a stat of this weapon. The Walloper has a swing, not a blast.
+std::string label(int item, Stat stat);
+
+// Limits in percent of the game's own.
+struct PercentLimits {
     int least;
     int most;
 };
-std::optional<DistanceLimits> distance_limits(int item);
+// Of a weapon's shot distance; none for a weapon whose distance the mod cannot change.
+std::optional<PercentLimits> distance_limits(int item);
+// Of the blast radius of a version of a weapon (the size of the Walloper's swing); none without one.
+std::optional<PercentLimits> radius_limits(int item, int version);
+
+// Whether the weapon's second damage number is a blast's (or an arc's) of its own.
+bool has_blast_damage(int item);
 
 // One stat of one version of one weapon.
 struct Key {
